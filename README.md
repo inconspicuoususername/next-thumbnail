@@ -75,7 +75,7 @@ export default async function ProjectPage({
   const project = await getProject(slug);
   if (!project) notFound();
 
-  const cover = await thumbnails.url(project.cover, { width: 1600 });
+  const cover = await thumbnails.url(project.cover, { width: 1920 });
   return <img src={cover} alt={project.title} />;
 }
 ```
@@ -98,8 +98,8 @@ const images = ["/portfolio/cover.jpg", "/portfolio/detail.png"];
 export default async function GalleryPage() {
   const items = await Promise.all(
     images.map(async (src) => ({
-      thumb: await thumbnails.url(src, { width: 320 }),
-      full: await thumbnails.url(src, { width: 1600 }),
+      thumb: await thumbnails.url(src, { width: 384 }),
+      full: await thumbnails.url(src, { width: 1920 }),
     })),
   );
   return <Gallery items={items} />;
@@ -177,13 +177,82 @@ export const thumbnails = createThumbnails({
 import { thumbUrl } from "@/lib/thumbnail-config";
 
 export function Avatar() {
-  return <img src={thumbUrl("/me.jpg", { width: 320 })} alt="A picture of me" />;
+  return <img src={thumbUrl("/me.jpg", { width: 384 })} alt="A picture of me" />;
 }
 ```
 
 `thumbnail-config.ts` ends up in the browser bundle, so keep Node code (`path`, `process.cwd()`) out of it. The server-only options (`allowlist`, `root`, `cacheControl`) belong in `lib/thumbnails.ts`.
 
-If the server uses the default URL config, `unversionedUrl` from `next-thumbnail/client` is a ready-made builder: `unversionedUrl("/me.jpg", { width: 320 })`.
+If the server uses the default URL config, `unversionedUrl` from `next-thumbnail/client` is a ready-made builder: `unversionedUrl("/me.jpg", { width: 384 })`.
+
+### Responsive images with `<Thumbnail>`
+
+For `next/image`-style responsive images, create a server component from your `thumbnails`:
+
+```ts
+// lib/thumbnails.ts
+import "server-only";
+import { createThumbnails } from "next-thumbnail/server";
+import { createThumbnailComponent } from "next-thumbnail/server-image";
+
+export const thumbnails = createThumbnails({
+  allowlist: ["/portfolio/cover.jpg", "/portfolio/detail.png"],
+});
+
+export const Thumbnail = createThumbnailComponent(thumbnails);
+```
+
+```tsx
+// app/projects/page.tsx (server component)
+import { Thumbnail } from "@/lib/thumbnails";
+import { projects } from "@/lib/projects";
+
+export default function ProjectsPage() {
+  return projects.map((p) => (
+    <div key={p.slug} style={{ position: "relative", aspectRatio: "4 / 3" }}>
+      <Thumbnail src={p.cover} alt={p.title} fill sizes="(max-width: 768px) 100vw, 33vw" />
+    </div>
+  ));
+}
+```
+
+`Thumbnail` takes a plain path, calls `url()` for the versioned URL, and renders the Next.js `<Image>` with a loader that sends every `srcset` width through your route. It takes the same props as `<Image>`, except `loader`.
+
+- The default `widths` are Next's default `imageSizes` and `deviceSizes`, so each `srcset` entry maps to exactly one width. If you change `images.imageSizes` or `images.deviceSizes` in `next.config`, set `widths` to the same values. Otherwise the route rounds Next's widths up to yours, and several `srcset` entries end up as the same image.
+- Without a `sizes` prop on a `fill` image, Next assumes the image spans the whole viewport and the browser downloads a much larger version than needed.
+- `next-thumbnail/server-image` and `next-thumbnail/image` need `next` and `react` (Next.js 16 is the tested version) and are ESM only.
+
+#### Inside client components
+
+`Thumbnail` is a server component, so a `"use client"` file can't import it. `lib/thumbnails.ts` imports `server-only`, so trying fails the build with a clear error. It can still be *rendered* inside client components, as long as a server component creates it and passes it down as `children` or a prop:
+
+```tsx
+// app/page.tsx (server component)
+import { Thumbnail } from "@/lib/thumbnails";
+import { projects } from "@/lib/projects";
+import { FadeIn } from "./fade-in"; // "use client", wraps children in a motion.div
+import { Gallery } from "./gallery"; // "use client", has state
+
+export default function Page() {
+  return (
+    <>
+      <FadeIn>
+        <Thumbnail src="/me.jpg" alt="A picture of me" width={384} height={384} />
+      </FadeIn>
+      <Gallery
+        items={projects.map((p) => ({
+          slug: p.slug,
+          image: <Thumbnail src={p.cover} alt={p.title} width={384} height={288} />,
+        }))}
+      />
+    </>
+  );
+}
+```
+
+`motion.div` from `motion/react-client` also works directly in a server component.
+
+If a client component has to create the image itself, use `ThumbnailImage` from `next-thumbnail/image`, the client component `Thumbnail` renders. Pass it a `src` from `url()` (versioned) or a plain path (unversioned), and the same URL config the server uses as `config`. `thumbnails.urlConfig` holds it in resolved form. For your own wrapper, or for `images.loaderFile`, `createThumbnailLoader(config)` from `next-thumbnail/client` is the loader on its own.
 
 ### Notes
 
@@ -214,7 +283,7 @@ URL options (`ThumbnailUrlConfig`), accepted by both `createThumbnails` and `cre
 | Option           | Default                                             |
 | ---------------- | --------------------------------------------------- |
 | `routePath`      | `"/api/thumb"`. Where the handler is mounted.       |
-| `widths`         | `[320, 640, 960, 1200, 1600, 2400]`                 |
+| `widths`         | `[32, 48, 64, 96, 128, 256, 384, 640, 750, 828, 1080, 1200, 1920, 2048, 3840]`, Next.js's default image sizes |
 | `qualities`      | `[40, 50, 60, 70, 80, 90]`                          |
 | `defaultWidth`   | `1200`                                              |
 | `defaultQuality` | `70`                                                |
@@ -278,6 +347,8 @@ This has been tested with Next.js 16.5 `output: "standalone"`, for both Turbopac
 For standalone only, copying `public/` into `.next/standalone/` (as the Next.js docs suggest) also works.
 
 ### Next.js Image components
+
+This section is about the plain `<Image>`. For `srcset` support, use [`Thumbnail`](#responsive-images-with-thumbnail) instead.
 
 By default, `<Image>` sends its `src` through the Next.js image optimizer (`/_next/image`), which resizes and re-encodes the thumbnail a second time. Pass `unoptimized` so the browser loads the thumbnail URL directly:
 

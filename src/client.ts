@@ -29,7 +29,15 @@ export function createClientUrlBuilder(
 export const unversionedUrl: ThumbnailUrlBuilderSync =
   /* @__PURE__ */ createClientUrlBuilder();
 
-export { SUPPORTED_FORMATS, DEFAULT_WIDTHS, DEFAULT_QUALITIES } from "./shared/config";
+export {
+  createThumbnailLoader,
+  type ThumbnailLoader,
+} from "./shared/loader";
+export {
+  SUPPORTED_FORMATS,
+  DEFAULT_WIDTHS,
+  DEFAULT_QUALITIES,
+} from "./shared/config";
 export type { ThumbnailUrlConfig, OutputFormat } from "./shared/config";
 export type {
   ThumbnailUrlBuilderSync,

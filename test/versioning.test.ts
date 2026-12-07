@@ -48,13 +48,13 @@ describe("url()", () => {
   it("builds a canonical, versioned URL with snapped params", async () => {
     const url = await thumbs.url("img/a.jpg", { width: 700, quality: 72 });
     expect(url).toMatch(
-      /^\/api\/thumb\?src=\/img\/a\.jpg&w=960&q=70&f=webp&v=[0-9a-f]{12}$/,
+      /^\/api\/thumb\?src=\/img\/a\.jpg&w=750&q=70&f=webp&v=[0-9a-f]{12}$/,
     );
   });
 
   it("returns the same URL for equivalent requests", async () => {
-    expect(await thumbs.url("/img/a.jpg", { width: 961 })).toBe(
-      await thumbs.url("img/./a.jpg", { width: 1200 }),
+    expect(await thumbs.url("/img/a.jpg", { width: 829 })).toBe(
+      await thumbs.url("img/./a.jpg", { width: 1080 }),
     );
   });
 

@@ -94,16 +94,17 @@ describe("output", () => {
   it("rounds width up to the next allowed width", async () => {
     expect(
       (await imageMeta(await get("src=/images/big.jpg&w=700"))).width,
-    ).toBe(960);
+    ).toBe(750);
     expect((await imageMeta(await get("src=/images/big.jpg&w=1"))).width).toBe(
-      320,
+      32,
     );
   });
 
   it("caps width at the largest allowed width", async () => {
-    expect(
-      (await imageMeta(await get("src=/images/big.jpg&w=9999"))).width,
-    ).toBe(2400);
+    // The source is 3000px, narrower than the largest width, so the cap shows in the ETag.
+    const res = await get("src=/images/big.jpg&w=9999");
+    expect(res.headers.get("etag")).toContain("-w3840-");
+    expect((await imageMeta(res)).width).toBe(3000);
   });
 
   it("falls back to the default width for invalid values", async () => {

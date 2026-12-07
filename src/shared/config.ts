@@ -41,8 +41,9 @@ export interface ResolvedUrlConfig {
   defaultFormat: OutputFormat;
 }
 
+/** Next.js's default `images.imageSizes` and `images.deviceSizes`, combined, so `<ThumbnailImage>` srcsets map 1:1. */
 export const DEFAULT_WIDTHS: readonly number[] = [
-  320, 640, 960, 1200, 1600, 2400,
+  32, 48, 64, 96, 128, 256, 384, 640, 750, 828, 1080, 1200, 1920, 2048, 3840,
 ];
 export const DEFAULT_QUALITIES: readonly number[] = [40, 50, 60, 70, 80, 90];
 export const DEFAULT_ROUTE = "/api/thumb";
