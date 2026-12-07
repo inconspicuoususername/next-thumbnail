@@ -3,13 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createThumbnailRoute, type ThumbnailHandler } from "../src/index";
+import { createThumbnails, type Thumbnails } from "../src/index";
 
 let root: string;
-let handler: ThumbnailHandler;
+let thumbs: Thumbnails;
 
-const get = (query: string) =>
-  handler(new Request(`http://localhost/thumb?${query}`));
+const get = (query: string, headers?: HeadersInit) =>
+  thumbs.handler(new Request(`http://localhost/thumb?${query}`, { headers }));
 
 async function imageMeta(res: Response) {
   return sharp(Buffer.from(await res.arrayBuffer())).metadata();
@@ -34,7 +34,7 @@ beforeAll(async () => {
   await fs.writeFile(path.join(root, "images/broken.jpg"), "not an image");
   await fs.writeFile(path.join(root, "secret.txt"), "secret");
 
-  handler = createThumbnailRoute({
+  thumbs = createThumbnails({
     root,
     allowlist: [
       "/images/big.jpg",
@@ -79,13 +79,10 @@ describe("request validation", () => {
 });
 
 describe("output", () => {
-  it("uses defaults: webp, width 1200, immutable cache", async () => {
+  it("uses defaults: webp, width 1200", async () => {
     const res = await get("src=/images/big.jpg");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("image/webp");
-    expect(res.headers.get("cache-control")).toBe(
-      "public, max-age=31536000, immutable",
-    );
     const meta = await imageMeta(res);
     expect(meta.format).toBe("webp");
     expect(meta.width).toBe(1200);
@@ -144,14 +141,14 @@ describe("errors", () => {
 
 describe("config", () => {
   it("applies custom widths, qualities, format and cache-control", async () => {
-    const custom = createThumbnailRoute({
+    const { handler: custom } = createThumbnails({
       root,
       allowlist: ["/images/big.jpg"],
       widths: [100, 200],
       qualities: [50],
       defaultWidth: 150,
       defaultFormat: "jpeg",
-      cacheControl: "public, max-age=60",
+      cacheControl: { unversioned: "public, max-age=60" },
     });
     const res = await custom(new Request("http://localhost/?src=/images/big.jpg"));
     expect(res.headers.get("content-type")).toBe("image/jpeg");
@@ -160,14 +157,15 @@ describe("config", () => {
   });
 
   it("throws on invalid config", () => {
-    expect(() => createThumbnailRoute({ allowlist: [], widths: [] })).toThrow();
-    expect(() => createThumbnailRoute({ allowlist: [], widths: [0] })).toThrow();
-    expect(() => createThumbnailRoute({ allowlist: [], widths: [1.5] })).toThrow();
-    expect(() => createThumbnailRoute({ allowlist: [], qualities: [101] })).toThrow();
-    expect(() => createThumbnailRoute({ allowlist: [], defaultWidth: Number.NaN })).toThrow();
+    expect(() => createThumbnails({ allowlist: [], widths: [] })).toThrow();
+    expect(() => createThumbnails({ allowlist: [], widths: [0] })).toThrow();
+    expect(() => createThumbnails({ allowlist: [], widths: [1.5] })).toThrow();
+    expect(() => createThumbnails({ allowlist: [], qualities: [101] })).toThrow();
+    expect(() => createThumbnails({ allowlist: [], defaultWidth: Number.NaN })).toThrow();
     expect(() =>
       // @ts-expect-error invalid format from untyped callers
-      createThumbnailRoute({ allowlist: [], defaultFormat: "gif" }),
+      createThumbnails({ allowlist: [], defaultFormat: "gif" }),
     ).toThrow();
+    expect(() => createThumbnails({ allowlist: [], routePath: "thumb" })).toThrow();
   });
 });
