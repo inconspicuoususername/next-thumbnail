@@ -3,6 +3,8 @@
     "target": "es2022",
     "lib": ["es2022", "dom"],
     "module": "preserve",
+    "jsx": "react-jsx",
+    "paths": { "next-thumbnail/image": ["./src/image.tsx"] },
     "moduleResolution": "bundler",
     "types": ["node"],
     "strict": true,
