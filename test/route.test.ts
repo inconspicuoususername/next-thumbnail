@@ -3,11 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createThumbnails, type Thumbnails } from "../src/index";
+import { createThumbnails, type ThumbnailsServer } from "../src/index";
 import { DEFAULT_ROUTE } from "../src/shared/config";
 
 let root: string;
-let thumbs: Thumbnails;
+let thumbs: ThumbnailsServer;
 
 const get = (query: string, headers?: HeadersInit) =>
   thumbs.handler(
