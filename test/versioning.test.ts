@@ -4,6 +4,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createThumbnails, type Thumbnails } from "../src/index";
+import { DEFAULT_ROUTE } from "../src/shared/config";
 
 let root: string;
 let thumbs: Thumbnails;
@@ -47,7 +48,7 @@ describe("url()", () => {
   it("builds a canonical, versioned URL with snapped params", async () => {
     const url = await thumbs.url("img/a.jpg", { width: 700, quality: 72 });
     expect(url).toMatch(
-      /^\/thumb\?src=\/img\/a\.jpg&w=960&q=70&f=webp&v=[0-9a-f]{12}$/,
+      /^\/api\/thumb\?src=\/img\/a\.jpg&w=960&q=70&f=webp&v=[0-9a-f]{12}$/,
     );
   });
 
@@ -64,7 +65,11 @@ describe("url()", () => {
   });
 
   it("uses routePath", async () => {
-    const custom = createThumbnails({ root, allowlist: ["/img/a.jpg"], routePath: "/api/img" });
+    const custom = createThumbnails({
+      root,
+      allowlist: ["/img/a.jpg"],
+      routePath: "/api/img",
+    });
     expect(await custom.url("/img/a.jpg")).toMatch(/^\/api\/img\?src=/);
   });
 
@@ -73,7 +78,9 @@ describe("url()", () => {
   });
 
   it("throws for allowlisted files that don't exist", async () => {
-    await expect(thumbs.url("/img/missing.jpg")).rejects.toThrow(/missing\.jpg/);
+    await expect(thumbs.url("/img/missing.jpg")).rejects.toThrow(
+      /missing\.jpg/,
+    );
   });
 
   it("throws for invalid options", async () => {
@@ -90,12 +97,14 @@ describe("cache-control", () => {
   });
 
   it("uses the unversioned policy without v", async () => {
-    const res = await fetchUrl("/thumb?src=/img/a.jpg");
+    const res = await fetchUrl(`${DEFAULT_ROUTE}?src=/img/a.jpg`);
     expect(res.headers.get("cache-control")).toBe(UNVERSIONED);
   });
 
   it("is no-cache when v doesn't match, but still serves the image", async () => {
-    const res = await fetchUrl("/thumb?src=/img/a.jpg&v=000000000000");
+    const res = await fetchUrl(
+      `${DEFAULT_ROUTE}?src=/img/a.jpg&v=000000000000`,
+    );
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("public, no-cache");
   });
@@ -111,7 +120,7 @@ describe("cache-control", () => {
     );
     expect(res.headers.get("cache-control")).toBe("public, max-age=10");
     const unversioned = await custom.handler(
-      new Request("http://localhost/thumb?src=/img/a.jpg"),
+      new Request(`http://localhost${DEFAULT_ROUTE}?src=/img/a.jpg`),
     );
     expect(unversioned.headers.get("cache-control")).toBe(UNVERSIONED);
   });
@@ -122,7 +131,9 @@ describe("etag", () => {
     const url = await thumbs.url("/img/a.jpg", { width: 640 });
     const version = new URL(url, "http://x").searchParams.get("v");
     const a = (await fetchUrl(url)).headers.get("etag");
-    const b = (await fetchUrl(url.replace("f=webp", "f=jpeg"))).headers.get("etag");
+    const b = (await fetchUrl(url.replace("f=webp", "f=jpeg"))).headers.get(
+      "etag",
+    );
     expect(a).toBe(`"${version}-w640-q70-webp"`);
     expect(b).not.toBe(a);
   });
@@ -174,7 +185,9 @@ describe("replacing a file in place", () => {
 
     const fresh = await fetchUrl(newUrl);
     expect(fresh.headers.get("cache-control")).toBe(IMMUTABLE);
-    expect((await sharp(Buffer.from(await fresh.arrayBuffer())).metadata()).width).toBe(1000);
+    expect(
+      (await sharp(Buffer.from(await fresh.arrayBuffer())).metadata()).width,
+    ).toBe(1000);
 
     // A client holding the old URL and ETag gets the new image, marked no-cache.
     const stale = await fetchUrl(oldUrl, { "If-None-Match": oldEtag });

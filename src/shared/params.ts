@@ -1,4 +1,8 @@
-import { isOutputFormat, type OutputFormat, type ResolvedConfig } from "./config";
+import {
+  isOutputFormat,
+  type OutputFormat,
+  type ThumbnailConfigResolved,
+} from "./config";
 
 export interface ThumbnailParams {
   width: number;
@@ -17,13 +21,16 @@ export function snapNearest(value: number, sorted: readonly number[]): number {
 }
 
 export function resolveParams(
-  config: ResolvedConfig,
+  config: ThumbnailConfigResolved,
   input: { width?: number; quality?: number; format?: string },
 ): ThumbnailParams {
   const format = input.format?.toLowerCase();
   return {
     width: snapUp(input.width ?? config.defaultWidth, config.widths),
-    quality: snapNearest(input.quality ?? config.defaultQuality, config.qualities),
+    quality: snapNearest(
+      input.quality ?? config.defaultQuality,
+      config.qualities,
+    ),
     format: format && isOutputFormat(format) ? format : config.defaultFormat,
   };
 }

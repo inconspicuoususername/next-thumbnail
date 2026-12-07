@@ -4,12 +4,15 @@ import path from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createThumbnails, type Thumbnails } from "../src/index";
+import { DEFAULT_ROUTE } from "../src/shared/config";
 
 let root: string;
 let thumbs: Thumbnails;
 
 const get = (query: string, headers?: HeadersInit) =>
-  thumbs.handler(new Request(`http://localhost/thumb?${query}`, { headers }));
+  thumbs.handler(
+    new Request(`http://localhost${DEFAULT_ROUTE}?${query}`, { headers }),
+  );
 
 async function imageMeta(res: Response) {
   return sharp(Buffer.from(await res.arrayBuffer())).metadata();
@@ -89,12 +92,18 @@ describe("output", () => {
   });
 
   it("rounds width up to the next allowed width", async () => {
-    expect((await imageMeta(await get("src=/images/big.jpg&w=700"))).width).toBe(960);
-    expect((await imageMeta(await get("src=/images/big.jpg&w=1"))).width).toBe(320);
+    expect(
+      (await imageMeta(await get("src=/images/big.jpg&w=700"))).width,
+    ).toBe(960);
+    expect((await imageMeta(await get("src=/images/big.jpg&w=1"))).width).toBe(
+      320,
+    );
   });
 
   it("caps width at the largest allowed width", async () => {
-    expect((await imageMeta(await get("src=/images/big.jpg&w=9999"))).width).toBe(2400);
+    expect(
+      (await imageMeta(await get("src=/images/big.jpg&w=9999"))).width,
+    ).toBe(2400);
   });
 
   it("falls back to the default width for invalid values", async () => {
@@ -105,7 +114,9 @@ describe("output", () => {
   });
 
   it("does not enlarge small images", async () => {
-    expect((await imageMeta(await get("src=/images/small.png&w=2400"))).width).toBe(500);
+    expect(
+      (await imageMeta(await get("src=/images/small.png&w=2400"))).width,
+    ).toBe(500);
   });
 
   it("outputs jpeg when asked, case-insensitively", async () => {
@@ -150,7 +161,9 @@ describe("config", () => {
       defaultFormat: "jpeg",
       cacheControl: { unversioned: "public, max-age=60" },
     });
-    const res = await custom(new Request("http://localhost/?src=/images/big.jpg"));
+    const res = await custom(
+      new Request("http://localhost/?src=/images/big.jpg"),
+    );
     expect(res.headers.get("content-type")).toBe("image/jpeg");
     expect(res.headers.get("cache-control")).toBe("public, max-age=60");
     expect((await imageMeta(res)).width).toBe(200);
@@ -160,12 +173,18 @@ describe("config", () => {
     expect(() => createThumbnails({ allowlist: [], widths: [] })).toThrow();
     expect(() => createThumbnails({ allowlist: [], widths: [0] })).toThrow();
     expect(() => createThumbnails({ allowlist: [], widths: [1.5] })).toThrow();
-    expect(() => createThumbnails({ allowlist: [], qualities: [101] })).toThrow();
-    expect(() => createThumbnails({ allowlist: [], defaultWidth: Number.NaN })).toThrow();
+    expect(() =>
+      createThumbnails({ allowlist: [], qualities: [101] }),
+    ).toThrow();
+    expect(() =>
+      createThumbnails({ allowlist: [], defaultWidth: Number.NaN }),
+    ).toThrow();
     expect(() =>
       // @ts-expect-error invalid format from untyped callers
       createThumbnails({ allowlist: [], defaultFormat: "gif" }),
     ).toThrow();
-    expect(() => createThumbnails({ allowlist: [], routePath: "thumb" })).toThrow();
+    expect(() =>
+      createThumbnails({ allowlist: [], routePath: "thumb" }),
+    ).toThrow();
   });
 });

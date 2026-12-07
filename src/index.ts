@@ -1,17 +1,36 @@
-import { resolveConfig, type ThumbnailConfig } from "./config";
-import { createHandler, type ThumbnailHandler } from "./route";
-import { createUrlBuilder, type ThumbnailUrlBuilder } from "./url";
-import { createVersionStore } from "./version";
+import {
+  type ThumbnailConfig,
+  type ThumbnailConfigResolved,
+  type ThumbnailServerConfig,
+} from "./shared/config";
+import { resolveConfig, resolveUrlConfig } from "./server/config";
+import { createHandler, type ThumbnailHandler } from "./server/route";
+import { createUrlBuilder } from "./server/url";
+import { createVersionStore } from "./server/version";
+import type { ThumbnailUrlBuilder } from "./shared/url";
 
-export interface Thumbnails {
+export interface ThumbnailsServer {
   /** Mount as the GET handler of the route at `routePath`. */
   handler: ThumbnailHandler;
   /** Server-only. Builds a versioned URL for an allowlisted image. */
   url: ThumbnailUrlBuilder;
 }
 
-export function createThumbnails(config: ThumbnailConfig): Thumbnails {
-  const resolved = resolveConfig(config);
+function createThumbnails(
+  config: ThumbnailConfig & ThumbnailServerConfig,
+): ThumbnailsServer;
+
+function createThumbnails(
+  config: ThumbnailServerConfig,
+  clientConfig: ThumbnailConfigResolved,
+): ThumbnailsServer;
+
+function createThumbnails(
+  cfg: ThumbnailConfig & ThumbnailServerConfig,
+  clientConfig?: ThumbnailConfigResolved,
+): ThumbnailsServer {
+  if (!clientConfig) clientConfig = resolveUrlConfig(cfg as ThumbnailConfig);
+  const resolved = resolveConfig(cfg, clientConfig);
   const versions = createVersionStore();
   return {
     handler: createHandler(resolved, versions),
@@ -19,7 +38,13 @@ export function createThumbnails(config: ThumbnailConfig): Thumbnails {
   };
 }
 
-export { SUPPORTED_FORMATS, DEFAULT_WIDTHS, DEFAULT_QUALITIES } from "./config";
-export type { ThumbnailConfig, OutputFormat } from "./config";
-export type { ThumbnailHandler } from "./route";
-export type { ThumbnailUrlBuilder, ThumbnailUrlOptions } from "./url";
+export { createThumbnails };
+
+export {
+  SUPPORTED_FORMATS,
+  DEFAULT_WIDTHS,
+  DEFAULT_QUALITIES,
+} from "./shared/config";
+export type { ThumbnailConfig, OutputFormat } from "./shared/config";
+export type { ThumbnailUrlBuilder, ThumbnailUrlOptions } from "./shared/url";
+export type { ThumbnailHandler } from "./server/route";

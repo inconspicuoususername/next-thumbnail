@@ -1,10 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
-import { type ResolvedConfig, toSrcKey } from "./config";
-import { resolveParams } from "./params";
+import { resolveParams } from "../shared/params";
 import type { VersionStore } from "./version";
-
+import type { ThumbnailServerConfigResolved } from "./config";
+import { normalizePath } from "../shared/url";
 export type ThumbnailHandler = (req: Request) => Promise<Response>;
 
 /** `v` doesn't match the current file: an outdated page, or a deploy in progress. Don't let caches keep it. */
@@ -33,7 +33,7 @@ const isNotFound = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException).code === "ENOENT";
 
 export function createHandler(
-  config: ResolvedConfig,
+  config: ThumbnailServerConfigResolved,
   versions: VersionStore,
 ): ThumbnailHandler {
   return async (req) => {
@@ -44,7 +44,7 @@ export function createHandler(
       return textResponse("Missing src param", 400);
     }
 
-    const key = toSrcKey(src);
+    const key = normalizePath(src);
     if (!config.allowlist.has(key)) {
       return textResponse("src is not in the allowlist", 403);
     }
