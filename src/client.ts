@@ -1,48 +1,37 @@
-import {
-  DEFAULT_ROUTE,
-  type OutputFormat,
-  type ThumbnailConfigResolved,
-} from "./shared/config";
-import { snapNearest, snapUp } from "./shared/params";
+import { resolveUrlConfig, type ThumbnailUrlConfig } from "./shared/config";
+import { resolveParams } from "./shared/params";
 import {
   createThumbnailUrl,
   normalizePath,
+  validateUrlOptions,
   type ThumbnailUrlBuilderSync,
 } from "./shared/url";
 
-export function unversionedUrl(
-  src: string,
-  cfg: {
-    routePath?: string;
-    width?: number;
-    quality?: number;
-  } = {},
-): string {
-  const { routePath = DEFAULT_ROUTE, width, quality } = cfg;
-  const key = normalizePath(src);
-  return createThumbnailUrl({
-    routePath,
-    src: key,
-    width,
-    quality,
-  });
+/**
+ * Builds unversioned URLs. Pass the same URL config as the server, so the URLs
+ * match what `url()` produces minus `v`.
+ */
+export function createClientUrlBuilder(
+  config: ThumbnailUrlConfig = {},
+): ThumbnailUrlBuilderSync {
+  const resolved = resolveUrlConfig(config);
+  return (src, options = {}) => {
+    validateUrlOptions(options);
+    return createThumbnailUrl({
+      routePath: resolved.routePath,
+      src: normalizePath(src),
+      ...resolveParams(resolved, options),
+    });
+  };
 }
 
-export function createClientUrlBuilder(
-  opts: ThumbnailConfigResolved,
-): ThumbnailUrlBuilderSync {
-  return (
-    src: string,
-    o: { width?: number; quality?: number; format?: OutputFormat } = {},
-  ) =>
-    createThumbnailUrl({
-      routePath: opts.routePath ?? DEFAULT_ROUTE,
-      src: normalizePath(src),
-      width: o.width === undefined ? undefined : snapUp(o.width, opts.widths),
-      quality:
-        o.quality === undefined
-          ? undefined
-          : snapNearest(o.quality, opts.qualities),
-      format: o.format,
-    });
-}
+/** Unversioned URL builder for a server that uses the default URL config. */
+export const unversionedUrl: ThumbnailUrlBuilderSync =
+  /* @__PURE__ */ createClientUrlBuilder();
+
+export { SUPPORTED_FORMATS, DEFAULT_WIDTHS, DEFAULT_QUALITIES } from "./shared/config";
+export type { ThumbnailUrlConfig, OutputFormat } from "./shared/config";
+export type {
+  ThumbnailUrlBuilderSync,
+  ThumbnailUrlOptions,
+} from "./shared/url";

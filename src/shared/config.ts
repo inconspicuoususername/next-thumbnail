@@ -1,8 +1,11 @@
+import { integerInRange, sortedIntegers } from "./utils";
+
 export const SUPPORTED_FORMATS = ["webp", "jpeg"] as const;
 export type OutputFormat = (typeof SUPPORTED_FORMATS)[number];
 
-export interface ThumbnailConfig {
-  /** Path the route handler is mounted at, used by `url()`. Default: "/api/thumb". */
+/** Settings that shape thumbnail URLs. Safe to use on the client. */
+export interface ThumbnailUrlConfig {
+  /** Path the route handler is mounted at. Default: "/api/thumb". */
   routePath?: string;
   /** Allowed output widths. A requested width is rounded up to the next one, or the largest. */
   widths?: readonly number[];
@@ -13,6 +16,7 @@ export interface ThumbnailConfig {
   defaultFormat?: OutputFormat;
 }
 
+/** Settings only the route handler and `url()` need. */
 export interface ThumbnailServerConfig {
   /** Paths relative to `root` that may be served, e.g. "/portfolio/cover.jpg". */
   allowlist: readonly string[];
@@ -26,7 +30,9 @@ export interface ThumbnailServerConfig {
   };
 }
 
-export interface ThumbnailConfigResolved {
+export type ThumbnailConfig = ThumbnailUrlConfig & ThumbnailServerConfig;
+
+export interface ResolvedUrlConfig {
   routePath: string;
   widths: number[];
   qualities: number[];
@@ -39,9 +45,45 @@ export const DEFAULT_WIDTHS: readonly number[] = [
   320, 640, 960, 1200, 1600, 2400,
 ];
 export const DEFAULT_QUALITIES: readonly number[] = [40, 50, 60, 70, 80, 90];
-
 export const DEFAULT_ROUTE = "/api/thumb";
+
+/** sharp's limit for webp. */
+export const MAX_WIDTH = 16383;
+export const MAX_QUALITY = 100;
 
 export function isOutputFormat(value: string): value is OutputFormat {
   return (SUPPORTED_FORMATS as readonly string[]).includes(value);
+}
+
+export function resolveUrlConfig(config: ThumbnailUrlConfig): ResolvedUrlConfig {
+  const defaultFormat = config.defaultFormat ?? "webp";
+  if (!isOutputFormat(defaultFormat)) {
+    throw new Error(
+      `defaultFormat must be one of ${SUPPORTED_FORMATS.join(", ")}`,
+    );
+  }
+
+  const routePath = config.routePath ?? DEFAULT_ROUTE;
+  if (!routePath.startsWith("/")) {
+    throw new Error(`routePath must start with "/", got ${routePath}`);
+  }
+
+  return {
+    routePath,
+    widths: sortedIntegers("widths", config.widths ?? DEFAULT_WIDTHS, 1, MAX_WIDTH),
+    qualities: sortedIntegers(
+      "qualities",
+      config.qualities ?? DEFAULT_QUALITIES,
+      1,
+      MAX_QUALITY,
+    ),
+    defaultWidth: integerInRange("defaultWidth", config.defaultWidth ?? 1200, 1, MAX_WIDTH),
+    defaultQuality: integerInRange(
+      "defaultQuality",
+      config.defaultQuality ?? 70,
+      1,
+      MAX_QUALITY,
+    ),
+    defaultFormat,
+  };
 }

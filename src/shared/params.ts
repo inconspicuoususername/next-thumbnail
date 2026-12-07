@@ -1,7 +1,7 @@
 import {
   isOutputFormat,
   type OutputFormat,
-  type ThumbnailConfigResolved,
+  type ResolvedUrlConfig,
 } from "./config";
 
 export interface ThumbnailParams {
@@ -21,7 +21,7 @@ export function snapNearest(value: number, sorted: readonly number[]): number {
 }
 
 export function resolveParams(
-  config: ThumbnailConfigResolved,
+  config: ResolvedUrlConfig,
   input: { width?: number; quality?: number; format?: string },
 ): ThumbnailParams {
   const format = input.format?.toLowerCase();

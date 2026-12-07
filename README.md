@@ -20,7 +20,7 @@ Create the thumbnails once, in a module that the route and your pages both impor
 ```ts
 // lib/thumbnails.ts
 import "server-only";
-import { createThumbnails } from "next-thumbnail";
+import { createThumbnails } from "next-thumbnail/server";
 
 export const thumbnails = createThumbnails({
   allowlist: ["/portfolio/cover.jpg", "/portfolio/detail.png"],
@@ -138,36 +138,58 @@ export function Gallery({
 
 The URLs are plain strings, so you can pass them through any number of client components.
 
-**Alternatively**, there is a clientside function that you can use to construct the URL. Note that this one does not generate a `v` by default, and so uses limited 1 hour caching. **Note** that this function doesn't use the config by itself. If you use a custom `routePath`, you'll need to pass it into every callsite.
+### Building URLs on the client
+
+If a client component needs to build URLs itself, use `createClientUrlBuilder` from `next-thumbnail/client`. It doesn't use Node, so it can be bundled for the browser. It can't read the files, so its URLs have no `v` and get the shorter `cacheControl.unversioned` lifetime. See [Caching](#caching).
+
+Put the URL settings in a module that both sides import, so the client builds the same URLs as `url()`, minus `v`:
+
+```ts
+// lib/thumbnail-config.ts
+import {
+  createClientUrlBuilder,
+  type ThumbnailUrlConfig,
+} from "next-thumbnail/client";
+
+export const thumbnailUrlConfig: ThumbnailUrlConfig = {
+  widths: [320, 640, 1200],
+};
+
+export const thumbUrl = createClientUrlBuilder(thumbnailUrlConfig);
+```
+
+```ts
+// lib/thumbnails.ts
+import "server-only";
+import { createThumbnails } from "next-thumbnail/server";
+import { thumbnailUrlConfig } from "./thumbnail-config";
+
+export const thumbnails = createThumbnails({
+  ...thumbnailUrlConfig,
+  allowlist: ["/me.jpg", "/portfolio/cover.jpg"],
+});
+```
 
 ```tsx
+// app/avatar.tsx
 "use client";
-import { unversionedUrl } from "next-thumbnail/client";
-import { motion } from "framer-motion";
 
-export function Hero() {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 24 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.7, ease, delay: 0.35 }}
-    >
-      <Image
-        src={unversionedUrl("/me.jpg")}
-        alt="A picture of me!"
-        width={40}
-        height={40}
-        className="size-10 object-cover"
-        priority
-      />
-    </motion.div>
-  );
+import { thumbUrl } from "@/lib/thumbnail-config";
+
+export function Avatar() {
+  return <img src={thumbUrl("/me.jpg", { width: 320 })} alt="A picture of me" />;
 }
 ```
 
+`thumbnail-config.ts` ends up in the browser bundle, so keep Node code (`path`, `process.cwd()`) out of it. The server-only options (`allowlist`, `root`, `cacheControl`) belong in `lib/thumbnails.ts`.
+
+If the server uses the default URL config, `unversionedUrl` from `next-thumbnail/client` is a ready-made builder: `unversionedUrl("/me.jpg", { width: 320 })`.
+
 ### Notes
 
-`url()` throws if `src` isn't in the allowlist or the file doesn't exist, so a typo fails the build or the render instead of showing a broken image. `unversionedUrl()` will allow any src, but the thumbnail route will return a `403` if the src is not in teh allowlist.
+`url()` throws if `src` isn't in the allowlist or the file doesn't exist, so a typo fails the build or the render instead of showing a broken image. The client builders don't know the allowlist, so they return a URL for any `src`, and the route answers `403` if it isn't allowlisted.
+
+Both `url()` and the client builders throw for a `width` or `quality` that can never be valid, such as `0`, `1.5`, or a quality above 100.
 
 Plain `<img src="/api/thumb?src=/portfolio/cover.jpg&w=640">` URLs without `v` still work. They just get a shorter cache lifetime.
 
@@ -187,20 +209,27 @@ Responses: `200` with the image, `304` if `If-None-Match` matches the `ETag`, `4
 
 ### Config
 
+URL options (`ThumbnailUrlConfig`), accepted by both `createThumbnails` and `createClientUrlBuilder`:
+
+| Option           | Default                                             |
+| ---------------- | --------------------------------------------------- |
+| `routePath`      | `"/api/thumb"`. Where the handler is mounted.       |
+| `widths`         | `[320, 640, 960, 1200, 1600, 2400]`                 |
+| `qualities`      | `[40, 50, 60, 70, 80, 90]`                          |
+| `defaultWidth`   | `1200`                                              |
+| `defaultQuality` | `70`                                                |
+| `defaultFormat`  | `"webp"`                                            |
+
+Server options (`ThumbnailServerConfig`), accepted by `createThumbnails` only:
+
 | Option                     | Default                                                                                                                               |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `allowlist`                | required. Entries are normalized, so `"a.jpg"`, `"/a.jpg"` and `"/x/../a.jpg"` are the same entry, and none can point outside `root`. |
-| `root`                     | `path.join(process.cwd(), "public")`                                                                                                  |
-| `routePath`                | `"/api/thumb"`. Where the handler is mounted. Only used by `url()`.                                                                   |
-| `widths`                   | `[320, 640, 960, 1200, 1600, 2400]`                                                                                                   |
-| `qualities`                | `[40, 50, 60, 70, 80, 90]`                                                                                                            |
-| `defaultWidth`             | `1200`                                                                                                                                |
-| `defaultQuality`           | `70`                                                                                                                                  |
-| `defaultFormat`            | `"webp"`                                                                                                                              |
+| `root`                     | `path.join(process.cwd(), "public")`. A relative path is resolved against `process.cwd()`.                                            |
 | `cacheControl.versioned`   | `"public, max-age=31536000, immutable"`                                                                                               |
 | `cacheControl.unversioned` | `"public, max-age=3600, stale-while-revalidate=86400"`                                                                                |
 
-Invalid config (empty `widths`, non-integer values, quality outside 1–100, …) throws when `createThumbnails` is called.
+Invalid config (empty `widths`, non-integer values, quality outside 1–100, …) throws when `createThumbnails` or `createClientUrlBuilder` is called.
 
 Widths and qualities are restricted to fixed lists. Otherwise every distinct `w`/`q` value would be a separate cache entry and a separate sharp run.
 
@@ -250,13 +279,21 @@ For standalone only, copying `public/` into `.next/standalone/` (as the Next.js 
 
 ### Next.js Image components
 
-If you use the Next.js `<Image />` component with a URL to the thumbnails endpoint, you may get an error like this:
+By default, `<Image>` sends its `src` through the Next.js image optimizer (`/_next/image`), which resizes and re-encodes the thumbnail a second time. Pass `unoptimized` so the browser loads the thumbnail URL directly:
+
+```tsx
+<Image src={src} alt="" width={640} height={480} unoptimized />
+```
+
+With `unoptimized`, the `images.localPatterns` check below is skipped too (checked against the Next.js 16.5 source).
+
+Without `unoptimized`, you'll get an error like this:
 
 ```
 [browser] Uncaught Error: Image with src "/api/thumb?src=/some_image.png&w=1200&q=70&f=webp&v=ebb740ae4f77" is using a query string which is not configured in images.localPatterns.
 ```
 
-You will need to update your `next.config.ts`:
+If you do want the optimizer, allow the route in `next.config.ts`:
 
 ```ts
 const nextConfig: NextConfig = {

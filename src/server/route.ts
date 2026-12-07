@@ -3,8 +3,9 @@ import path from "node:path";
 import sharp from "sharp";
 import { resolveParams } from "../shared/params";
 import type { VersionStore } from "./version";
-import type { ThumbnailServerConfigResolved } from "./config";
+import type { ResolvedConfig } from "./config";
 import { normalizePath } from "../shared/url";
+
 export type ThumbnailHandler = (req: Request) => Promise<Response>;
 
 /** `v` doesn't match the current file: an outdated page, or a deploy in progress. Don't let caches keep it. */
@@ -33,7 +34,7 @@ const isNotFound = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException).code === "ENOENT";
 
 export function createHandler(
-  config: ThumbnailServerConfigResolved,
+  config: ResolvedConfig,
   versions: VersionStore,
 ): ThumbnailHandler {
   return async (req) => {

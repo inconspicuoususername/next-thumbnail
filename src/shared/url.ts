@@ -1,4 +1,5 @@
-import type { OutputFormat } from "./config";
+import { MAX_QUALITY, type OutputFormat } from "./config";
+import { integerInRange } from "./utils";
 
 /** Normalizes a src so "a.jpg", "/a.jpg" and "/x/../a.jpg" are the same key, and it can't escape root. */
 export function normalizePath(src: string): string {
@@ -54,6 +55,16 @@ export interface ThumbnailUrlOptions {
   width?: number;
   quality?: number;
   format?: OutputFormat;
+}
+
+/** Throws on values that are never valid. Valid values are snapped later. */
+export function validateUrlOptions(options: ThumbnailUrlOptions): void {
+  if (options.width !== undefined) {
+    integerInRange("width", options.width, 1, Number.MAX_SAFE_INTEGER);
+  }
+  if (options.quality !== undefined) {
+    integerInRange("quality", options.quality, 1, MAX_QUALITY);
+  }
 }
 
 export type ThumbnailUrlBuilder<R = Promise<string>> = (

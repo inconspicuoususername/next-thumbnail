@@ -1,16 +1,16 @@
 import path from "node:path";
-import { type ThumbnailServerConfigResolved } from "./config";
+import type { ResolvedConfig } from "./config";
 import { resolveParams } from "../shared/params";
 import type { VersionStore } from "./version";
-import { positiveInteger } from "../shared/utils";
 import {
   createThumbnailUrl,
   normalizePath,
+  validateUrlOptions,
   type ThumbnailUrlBuilder,
 } from "../shared/url";
 
 export function createUrlBuilder(
-  config: ThumbnailServerConfigResolved,
+  config: ResolvedConfig,
   versions: VersionStore,
 ): ThumbnailUrlBuilder {
   return async (src, options = {}) => {
@@ -18,9 +18,7 @@ export function createUrlBuilder(
     if (!config.allowlist.has(key)) {
       throw new Error(`"${src}" is not in the thumbnail allowlist`);
     }
-    if (options.width !== undefined) positiveInteger("width", options.width);
-    if (options.quality !== undefined)
-      positiveInteger("quality", options.quality);
+    validateUrlOptions(options);
 
     // Snap here too, so every distinct output has exactly one URL.
     const { width, quality, format } = resolveParams(config, options);
