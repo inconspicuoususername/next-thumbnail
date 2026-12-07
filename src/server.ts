@@ -1,5 +1,6 @@
-import type { ThumbnailConfig, ThumbnailUrlConfig } from "./shared/config";
+import type { ThumbnailConfig } from "./shared/config";
 import { resolveConfig } from "./server/config";
+import { createDiskCache } from "./server/disk-cache";
 import { createHandler, type ThumbnailHandler } from "./server/route";
 import { createUrlBuilder } from "./server/url";
 import { createVersionStore } from "./server/version";
@@ -10,24 +11,14 @@ export interface ThumbnailsServer {
   handler: ThumbnailHandler;
   /** Server-only. Builds a versioned URL for an allowlisted image. */
   url: ThumbnailUrlBuilder;
-  /** The resolved URL config, for `ThumbnailImage` and the client builders. */
-  urlConfig: ThumbnailUrlConfig;
 }
 
 export function createThumbnails(config: ThumbnailConfig): ThumbnailsServer {
   const resolved = resolveConfig(config);
   const versions = createVersionStore();
   return {
-    handler: createHandler(resolved, versions),
+    handler: createHandler(resolved, versions, createDiskCache(resolved.cacheDir)),
     url: createUrlBuilder(resolved, versions),
-    urlConfig: {
-      routePath: resolved.routePath,
-      widths: resolved.widths,
-      qualities: resolved.qualities,
-      defaultWidth: resolved.defaultWidth,
-      defaultQuality: resolved.defaultQuality,
-      defaultFormat: resolved.defaultFormat,
-    },
   };
 }
 

@@ -1,10 +1,8 @@
-import path from "node:path";
-import type { ResolvedConfig } from "./config";
+import { resolveSource, type ResolvedConfig } from "./config";
 import { resolveParams } from "../shared/params";
 import type { VersionStore } from "./version";
 import {
   createThumbnailUrl,
-  normalizePath,
   validateUrlOptions,
   type ThumbnailUrlBuilder,
 } from "../shared/url";
@@ -14,16 +12,16 @@ export function createUrlBuilder(
   versions: VersionStore,
 ): ThumbnailUrlBuilder {
   return async (src, options = {}) => {
-    const key = normalizePath(src);
-    if (!config.allowlist.has(key)) {
+    const source = resolveSource(config, src);
+    if (!source) {
       throw new Error(`"${src}" is not in the thumbnail allowlist`);
     }
+    const { key, filePath } = source;
     validateUrlOptions(options);
 
     // Snap here too, so every distinct output has exactly one URL.
     const { width, quality, format } = resolveParams(config, options);
 
-    const filePath = path.join(config.root, key);
     let version: string;
     try {
       ({ version } = await versions.get(filePath));

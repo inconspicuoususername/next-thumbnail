@@ -29,6 +29,7 @@ beforeAll(async () => {
   await fs.writeFile(path.join(root, "img/broken.jpg"), "not an image");
 
   thumbs = createThumbnails({
+    cacheDir: false,
     root,
     allowlist: [
       "/img/a.jpg",
@@ -66,6 +67,7 @@ describe("url()", () => {
 
   it("uses routePath", async () => {
     const custom = createThumbnails({
+      cacheDir: false,
       root,
       allowlist: ["/img/a.jpg"],
       routePath: "/api/img",
@@ -111,6 +113,7 @@ describe("cache-control", () => {
 
   it("can be configured", async () => {
     const custom = createThumbnails({
+      cacheDir: false,
       root,
       allowlist: ["/img/a.jpg"],
       cacheControl: { versioned: "public, max-age=10" },

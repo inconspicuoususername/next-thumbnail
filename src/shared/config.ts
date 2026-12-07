@@ -28,6 +28,11 @@ export interface ThumbnailServerConfig {
     /** When `v` is absent. Default: "public, max-age=3600, stale-while-revalidate=86400". */
     unversioned?: string;
   };
+  /**
+   * Where generated thumbnails and blur placeholders are kept between restarts.
+   * `false` disables it. Default: `<cwd>/.next/cache/thumbnails`.
+   */
+  cacheDir?: string | false;
 }
 
 export type ThumbnailConfig = ThumbnailUrlConfig & ThumbnailServerConfig;
@@ -54,6 +59,18 @@ export const MAX_QUALITY = 100;
 
 export function isOutputFormat(value: string): value is OutputFormat {
   return (SUPPORTED_FORMATS as readonly string[]).includes(value);
+}
+
+/** Only the URL fields, so a resolved server config can be passed to the client without `root` or the allowlist. */
+export function pickUrlConfig(config: ResolvedUrlConfig): ResolvedUrlConfig {
+  return {
+    routePath: config.routePath,
+    widths: config.widths,
+    qualities: config.qualities,
+    defaultWidth: config.defaultWidth,
+    defaultQuality: config.defaultQuality,
+    defaultFormat: config.defaultFormat,
+  };
 }
 
 export function resolveUrlConfig(config: ThumbnailUrlConfig): ResolvedUrlConfig {

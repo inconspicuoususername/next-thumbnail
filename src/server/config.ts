@@ -10,6 +10,7 @@ export interface ResolvedConfig extends ResolvedUrlConfig {
   allowlist: Set<string>;
   root: string;
   cacheControl: { versioned: string; unversioned: string };
+  cacheDir: string | null;
 }
 
 export function resolveConfig(config: ThumbnailConfig): ResolvedConfig {
@@ -24,5 +25,22 @@ export function resolveConfig(config: ThumbnailConfig): ResolvedConfig {
         config.cacheControl?.unversioned ??
         "public, max-age=3600, stale-while-revalidate=86400",
     },
+    cacheDir:
+      config.cacheDir === false
+        ? null
+        : path.resolve(
+            config.cacheDir ??
+              path.join(process.cwd(), ".next", "cache", "thumbnails"),
+          ),
   };
+}
+
+/** The allowlist key and file path for `src`, or `undefined` if it isn't allowlisted. */
+export function resolveSource(
+  config: ResolvedConfig,
+  src: string,
+): { key: string; filePath: string } | undefined {
+  const key = normalizePath(src);
+  if (!config.allowlist.has(key)) return undefined;
+  return { key, filePath: path.join(config.root, key) };
 }

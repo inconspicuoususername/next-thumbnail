@@ -2,7 +2,13 @@
 
 A route handler that serves resized versions of images from `public/`, using [sharp](https://sharp.pixelplumbing.com/). Only images on an explicit allowlist are served.
 
-It takes a Web `Request` and returns a `Response`, so it works as a Next.js App Router route handler. It also works in any other Node runtime that uses those types.
+For Next.js, it comes with a `<Thumbnail>` component. Static image imports get three things from `next/image` that paths stored as strings don't, such as a `cover` field in a list of projects. `<Thumbnail>` gives those to string paths:
+
+- URLs with a content hash, which can be cached forever
+- automatic `width` and `height`
+- `placeholder="blur"`
+
+The handler takes a Web `Request` and returns a `Response`, so it works as a Next.js App Router route handler. It also works in any other Node runtime that uses those types.
 
 ## Install
 
@@ -11,36 +17,145 @@ It takes a Web `Request` and returns a `Response`, so it works as a Next.js App 
 pnpm add next-thumbnail sharp
 ```
 
-`sharp` is a peer dependency. Recent Next.js versions already install it as an optional dependency, but listing it yourself pins the version.
+`sharp` is a peer dependency. Recent Next.js versions already install it as an optional dependency, but listing it yourself pins the version. `<Thumbnail>` also needs `next` and `react`. Next.js 16 is the tested version.
 
-## Usage
+## Setup
 
-Create the thumbnails once, in a module that the route and your pages both import:
+Put the config and the component in one module:
+
+```ts
+// lib/thumbnail.ts
+import type { ThumbnailConfig } from "next-thumbnail";
+import { createThumbnail } from "next-thumbnail/image";
+
+export const thumbnailConfig: ThumbnailConfig = {
+  allowlist: ["/portfolio/cover.jpg", "/portfolio/detail.png"],
+};
+
+export const Thumbnail = createThumbnail(thumbnailConfig);
+```
+
+Mount the route handler with the same config:
+
+```ts
+// app/api/thumb/route.ts
+import { createThumbnails } from "next-thumbnail/server";
+import { thumbnailConfig } from "@/lib/thumbnail";
+
+export const runtime = "nodejs"; // sharp and fs don't run on the Edge runtime
+export const GET = createThumbnails(thumbnailConfig).handler;
+```
+
+`lib/thumbnail.ts` is imported by server and client components alike, so it ends up in the browser bundle too. Keep Node code (`path`, `process.cwd()`) out of it. The allowlist is in the bundle as well, but it only lists paths that are public anyway.
+
+**There are some additional things you may need to do depending on your setup. See [Deployment](#deployment).**
+
+## `<Thumbnail>`
+
+```tsx
+// app/projects/page.tsx (server component)
+import { Thumbnail } from "@/lib/thumbnail";
+import { projects } from "@/lib/projects";
+
+export default function ProjectsPage() {
+  return projects.map((p) => (
+    <Thumbnail key={p.slug} src={p.cover} alt={p.title} width={384} placeholder="blur" />
+  ));
+}
+```
+
+`Thumbnail` takes a plain path and renders the Next.js `<Image>`, with a loader that sends every `srcset` width through your route. It takes the same props as `<Image>`, except `loader`.
+
+In a server component, it reads the file and treats it like a static import:
+
+- Every URL gets `v`, a short hash of the file's contents, so it can be cached as `immutable`. See [Caching](#caching).
+- `width` and `height` default to the image's own size, after EXIF orientation. Pass one and the other is calculated from the aspect ratio. With `fill`, neither is set.
+- With `placeholder="blur"`, it generates the `blurDataURL`: an 8px image, the same size Next.js uses for static imports. It's only generated when you ask for it, and it's cached per file version, in memory and on disk.
+- It throws if `src` isn't in the allowlist or the file doesn't exist, so a typo fails the build or the render instead of showing a broken image.
+
+On a static page this happens once, during `next build`. On a dynamic page it happens per render, but the hash, size and blur image are cached per file (by mtime and size), so after the first render it costs a `stat` call. The page needs the image files at runtime, so include them in its trace. See [Deployment](#include-the-images-in-the-server-bundle).
+
+A `fill` image fills its parent and needs `sizes`:
+
+```tsx
+<div style={{ position: "relative", aspectRatio: "4 / 3" }}>
+  <Thumbnail src={p.cover} alt={p.title} fill sizes="(max-width: 768px) 100vw, 33vw" />
+</div>
+```
+
+- Without `sizes`, Next assumes a `fill` image spans the whole viewport, and the browser downloads a much larger version than needed.
+- The default `widths` are Next's default `imageSizes` and `deviceSizes`, so each `srcset` entry maps to exactly one width. If you change `images.imageSizes` or `images.deviceSizes` in `next.config`, set `widths` to the same values. Otherwise the route rounds Next's widths up to yours, and several `srcset` entries end up as the same image.
+- `next-thumbnail/image` is ESM only.
+
+### Inside client components
+
+A `Thumbnail` created by a server component keeps everything above even when it's rendered inside client components, as long as it's passed down as `children` or a prop:
+
+```tsx
+// app/page.tsx (server component)
+import { Thumbnail } from "@/lib/thumbnail";
+import { projects } from "@/lib/projects";
+import { FadeIn } from "./fade-in"; // "use client", wraps children in a motion.div
+import { Gallery } from "./gallery"; // "use client", has state
+
+export default function Page() {
+  return (
+    <>
+      <FadeIn>
+        <Thumbnail src="/me.jpg" alt="A picture of me" width={384} />
+      </FadeIn>
+      <Gallery
+        items={projects.map((p) => ({
+          slug: p.slug,
+          image: <Thumbnail src={p.cover} alt={p.title} width={384} placeholder="blur" />,
+        }))}
+      />
+    </>
+  );
+}
+```
+
+`motion.div` from `motion/react-client` also works directly in a server component.
+
+A `"use client"` file can import `Thumbnail` too, but there it can't read files:
+
+- URLs have no `v`, and get the shorter `cacheControl.unversioned` lifetime.
+- `width` and `height` (or `fill`) are required, as with `<Image>`. TypeScript can't tell which build you get, so leaving them out is a runtime error from `<Image>`, not a type error.
+- `placeholder="blur"` needs a `blurDataURL` you pass yourself.
+
+In development it logs a warning for each such `src`, once. During server rendering it goes to the server console:
+
+```
+next-thumbnail: <Thumbnail src="/me.jpg"> was rendered by a client component, so it has no version, automatic size or blur placeholder. Render it in a server component and pass it in as children or a prop.
+```
+
+This works because `next-thumbnail/image` has two builds, chosen by the `react-server` export condition. Server components get the one that reads files, and everything else gets the one that doesn't.
+
+## URLs without the component
+
+For plain `<img>` tags, CSS backgrounds or anything else that needs a URL, use `url()`. Create the server once, in a module that client components can't import, and mount the route from it:
 
 ```ts
 // lib/thumbnails.ts
 import "server-only";
 import { createThumbnails } from "next-thumbnail/server";
+import { thumbnailConfig } from "./thumbnail";
 
-export const thumbnails = createThumbnails({
-  allowlist: ["/portfolio/cover.jpg", "/portfolio/detail.png"],
-});
+export const thumbnails = createThumbnails(thumbnailConfig);
 ```
 
 ```ts
 // app/api/thumb/route.ts
 import { thumbnails } from "@/lib/thumbnails";
 
-export const runtime = "nodejs"; // sharp and fs don't run on the Edge runtime
+export const runtime = "nodejs";
 export const GET = thumbnails.handler;
 ```
 
-`import "server-only"` turns an accidental import from a client component into a clear build error. Without it, the build fails with confusing `Can't resolve 'fs'` / `'child_process'` errors from sharp if `thumbnails` is included into a client component. Next.js 16.5 resolved `server-only` with both Turbopack and webpack, while on other setups you may need to run `pnpm add server-only`.
-
-Build image URLs with `thumbnails.url()`, in server components only:
+`import "server-only"` turns an accidental import from a client component into a clear build error. Without it, the build fails with confusing `Can't resolve 'fs'` / `'child_process'` errors from sharp. Next.js 16.5 resolved `server-only` with both Turbopack and webpack. On other setups you may need to run `pnpm add server-only`.
 
 ```tsx
-// app/page.tsx
+// app/page.tsx (server component)
 import { thumbnails } from "@/lib/thumbnails";
 
 export default async function Page() {
@@ -50,48 +165,14 @@ export default async function Page() {
 }
 ```
 
-`url()` adds `v`, a short hash of the source file's contents, and snaps the width and quality the same way the handler does. Each output therefore has exactly one URL, and that URL changes when the file changes. The URL can be cached as `immutable`. See [Caching](#caching).
+`url()` adds `v` and snaps the width and quality the same way the handler does, so each output has exactly one URL. Like `Thumbnail`, it throws for a `src` that isn't allowlisted or doesn't exist, and on dynamic pages it costs a `stat` call after the first one.
 
-The page above is static, so `url()` runs once during `next build` and the version is baked into the HTML.
-
-**There are some additional things you may need to do depending on your setup. See [Deployment](#deployment).**
-
-### Dynamic pages
-
-Pages rendered per request use `url()` the same way. In this example, `/projects/[slug]` has no `generateStaticParams`, so it's rendered on demand:
-
-```tsx
-// app/projects/[slug]/page.tsx
-import { notFound } from "next/navigation";
-import { thumbnails } from "@/lib/thumbnails";
-import { getProject } from "@/lib/projects";
-
-export default async function ProjectPage({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}) {
-  const { slug } = await params;
-  const project = await getProject(slug);
-  if (!project) notFound();
-
-  const cover = await thumbnails.url(project.cover, { width: 1920 });
-  return <img src={cover} alt={project.title} />;
-}
-```
-
-Here `url()` runs on every render. Hashes are kept in memory per file (by mtime and size), so after the first call it costs one `stat` call. The page needs the image files at runtime, so include them in its trace. See [Deployment](#deployment-include-the-images-in-the-server-bundle).
-
-If you add `generateStaticParams`, the pages are built ahead of time and `url()` runs at build time, as on a static page.
-
-### Client components
-
-`url()` reads files, so client components can't call it. Build the URLs in a server component and pass them down as props:
+The URLs are plain strings, so a server component can build them and pass them through any number of client components:
 
 ```tsx
 // app/gallery/page.tsx (server component)
 import { thumbnails } from "@/lib/thumbnails";
-import { Gallery } from "./gallery";
+import { Gallery } from "./gallery"; // "use client"
 
 const images = ["/portfolio/cover.jpg", "/portfolio/detail.png"];
 
@@ -106,163 +187,31 @@ export default async function GalleryPage() {
 }
 ```
 
-```tsx
-// app/gallery/gallery.tsx
-"use client";
-
-import { useState } from "react";
-
-export function Gallery({
-  items,
-}: {
-  items: { thumb: string; full: string }[];
-}) {
-  const [selected, setSelected] = useState<string | null>(null);
-
-  return (
-    <>
-      <div>
-        {items.map((item) => (
-          <button key={item.full} onClick={() => setSelected(item.full)}>
-            <img src={item.thumb} alt="" />
-          </button>
-        ))}
-      </div>
-      {selected && (
-        <img src={selected} alt="" onClick={() => setSelected(null)} />
-      )}
-    </>
-  );
-}
-```
-
-The URLs are plain strings, so you can pass them through any number of client components.
-
 ### Building URLs on the client
 
-If a client component needs to build URLs itself, use `createClientUrlBuilder` from `next-thumbnail/client`. It doesn't use Node, so it can be bundled for the browser. It can't read the files, so its URLs have no `v` and get the shorter `cacheControl.unversioned` lifetime. See [Caching](#caching).
-
-Put the URL settings in a module that both sides import, so the client builds the same URLs as `url()`, minus `v`:
-
-```ts
-// lib/thumbnail-config.ts
-import {
-  createClientUrlBuilder,
-  type ThumbnailUrlConfig,
-} from "next-thumbnail/client";
-
-export const thumbnailUrlConfig: ThumbnailUrlConfig = {
-  widths: [320, 640, 1200],
-};
-
-export const thumbUrl = createClientUrlBuilder(thumbnailUrlConfig);
-```
-
-```ts
-// lib/thumbnails.ts
-import "server-only";
-import { createThumbnails } from "next-thumbnail/server";
-import { thumbnailUrlConfig } from "./thumbnail-config";
-
-export const thumbnails = createThumbnails({
-  ...thumbnailUrlConfig,
-  allowlist: ["/me.jpg", "/portfolio/cover.jpg"],
-});
-```
+If a client component needs to build URLs itself, use `createClientUrlBuilder` from `next-thumbnail/client`. It doesn't use Node, so it can be bundled for the browser. It can't read the files, so its URLs have no `v`. Pass it the same config so it builds the same URLs as `url()`, minus `v`:
 
 ```tsx
 // app/avatar.tsx
 "use client";
 
-import { thumbUrl } from "@/lib/thumbnail-config";
+import { createClientUrlBuilder } from "next-thumbnail/client";
+import { thumbnailConfig } from "@/lib/thumbnail";
+
+const thumbUrl = createClientUrlBuilder(thumbnailConfig);
 
 export function Avatar() {
   return <img src={thumbUrl("/me.jpg", { width: 384 })} alt="A picture of me" />;
 }
 ```
 
-`thumbnail-config.ts` ends up in the browser bundle, so keep Node code (`path`, `process.cwd()`) out of it. The server-only options (`allowlist`, `root`, `cacheControl`) belong in `lib/thumbnails.ts`.
-
 If the server uses the default URL config, `unversionedUrl` from `next-thumbnail/client` is a ready-made builder: `unversionedUrl("/me.jpg", { width: 384 })`.
 
-### Responsive images with `<Thumbnail>`
+For your own `<Image>` wrapper, or for `images.loaderFile`, `createThumbnailLoader(config)` from `next-thumbnail/client` is the loader `Thumbnail` uses. It accepts both plain paths and URLs from `url()`.
 
-For `next/image`-style responsive images, create a server component from your `thumbnails`:
+The client builders don't know the allowlist, so they return a URL for any `src`, and the route answers `403` if it isn't allowlisted. They, and `url()`, throw for a `width` or `quality` that can never be valid, such as `0`, `1.5`, or a quality above 100.
 
-```ts
-// lib/thumbnails.ts
-import "server-only";
-import { createThumbnails } from "next-thumbnail/server";
-import { createThumbnailComponent } from "next-thumbnail/server-image";
-
-export const thumbnails = createThumbnails({
-  allowlist: ["/portfolio/cover.jpg", "/portfolio/detail.png"],
-});
-
-export const Thumbnail = createThumbnailComponent(thumbnails);
-```
-
-```tsx
-// app/projects/page.tsx (server component)
-import { Thumbnail } from "@/lib/thumbnails";
-import { projects } from "@/lib/projects";
-
-export default function ProjectsPage() {
-  return projects.map((p) => (
-    <div key={p.slug} style={{ position: "relative", aspectRatio: "4 / 3" }}>
-      <Thumbnail src={p.cover} alt={p.title} fill sizes="(max-width: 768px) 100vw, 33vw" />
-    </div>
-  ));
-}
-```
-
-`Thumbnail` takes a plain path, calls `url()` for the versioned URL, and renders the Next.js `<Image>` with a loader that sends every `srcset` width through your route. It takes the same props as `<Image>`, except `loader`.
-
-- The default `widths` are Next's default `imageSizes` and `deviceSizes`, so each `srcset` entry maps to exactly one width. If you change `images.imageSizes` or `images.deviceSizes` in `next.config`, set `widths` to the same values. Otherwise the route rounds Next's widths up to yours, and several `srcset` entries end up as the same image.
-- Without a `sizes` prop on a `fill` image, Next assumes the image spans the whole viewport and the browser downloads a much larger version than needed.
-- `next-thumbnail/server-image` and `next-thumbnail/image` need `next` and `react` (Next.js 16 is the tested version) and are ESM only.
-
-#### Inside client components
-
-`Thumbnail` is a server component, so a `"use client"` file can't import it. `lib/thumbnails.ts` imports `server-only`, so trying fails the build with a clear error. It can still be *rendered* inside client components, as long as a server component creates it and passes it down as `children` or a prop:
-
-```tsx
-// app/page.tsx (server component)
-import { Thumbnail } from "@/lib/thumbnails";
-import { projects } from "@/lib/projects";
-import { FadeIn } from "./fade-in"; // "use client", wraps children in a motion.div
-import { Gallery } from "./gallery"; // "use client", has state
-
-export default function Page() {
-  return (
-    <>
-      <FadeIn>
-        <Thumbnail src="/me.jpg" alt="A picture of me" width={384} height={384} />
-      </FadeIn>
-      <Gallery
-        items={projects.map((p) => ({
-          slug: p.slug,
-          image: <Thumbnail src={p.cover} alt={p.title} width={384} height={288} />,
-        }))}
-      />
-    </>
-  );
-}
-```
-
-`motion.div` from `motion/react-client` also works directly in a server component.
-
-If a client component has to create the image itself, use `ThumbnailImage` from `next-thumbnail/image`, the client component `Thumbnail` renders. Pass it a `src` from `url()` (versioned) or a plain path (unversioned), and the same URL config the server uses as `config`. `thumbnails.urlConfig` holds it in resolved form. For your own wrapper, or for `images.loaderFile`, `createThumbnailLoader(config)` from `next-thumbnail/client` is the loader on its own.
-
-### Notes
-
-`url()` throws if `src` isn't in the allowlist or the file doesn't exist, so a typo fails the build or the render instead of showing a broken image. The client builders don't know the allowlist, so they return a URL for any `src`, and the route answers `403` if it isn't allowlisted.
-
-Both `url()` and the client builders throw for a `width` or `quality` that can never be valid, such as `0`, `1.5`, or a quality above 100.
-
-Plain `<img src="/api/thumb?src=/portfolio/cover.jpg&w=640">` URLs without `v` still work. They just get a shorter cache lifetime.
-
-### Query parameters
+## Query parameters
 
 | Param | Meaning                                                                           | Invalid or missing                                          |
 | ----- | --------------------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -270,35 +219,38 @@ Plain `<img src="/api/thumb?src=/portfolio/cover.jpg&w=640">` URLs without `v` s
 | `w`   | Width in px, rounded **up** to the next value in `widths` (capped at the largest) | `defaultWidth`                                              |
 | `q`   | Quality, rounded to the nearest value in `qualities`                              | `defaultQuality`                                            |
 | `f`   | `webp` or `jpeg`                                                                  | `defaultFormat`                                             |
-| `v`   | Source version, set by `url()`                                                    | Selects the `Cache-Control` policy, see [Caching](#caching) |
+| `v`   | Source version, set by `url()` and `Thumbnail`                                    | Selects the `Cache-Control` policy, see [Caching](#caching) |
 
 Images are never enlarged past their original width, and EXIF orientation is applied.
 
 Responses: `200` with the image, `304` if `If-None-Match` matches the `ETag`, `404` if an allowlisted file doesn't exist, `500` if sharp fails (the error is logged).
 
-### Config
+## Config
 
-URL options (`ThumbnailUrlConfig`), accepted by both `createThumbnails` and `createClientUrlBuilder`:
+URL options (`ThumbnailUrlConfig`), used by everything:
 
-| Option           | Default                                             |
-| ---------------- | --------------------------------------------------- |
-| `routePath`      | `"/api/thumb"`. Where the handler is mounted.       |
+| Option           | Default                                                                                                        |
+| ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `routePath`      | `"/api/thumb"`. Where the handler is mounted.                                                                  |
 | `widths`         | `[32, 48, 64, 96, 128, 256, 384, 640, 750, 828, 1080, 1200, 1920, 2048, 3840]`, Next.js's default image sizes |
-| `qualities`      | `[40, 50, 60, 70, 80, 90]`                          |
-| `defaultWidth`   | `1200`                                              |
-| `defaultQuality` | `70`                                                |
-| `defaultFormat`  | `"webp"`                                            |
+| `qualities`      | `[40, 50, 60, 70, 80, 90]`                                                                                     |
+| `defaultWidth`   | `1200`                                                                                                         |
+| `defaultQuality` | `70`                                                                                                           |
+| `defaultFormat`  | `"webp"`                                                                                                       |
 
-Server options (`ThumbnailServerConfig`), accepted by `createThumbnails` only:
+Server options (`ThumbnailServerConfig`), used by `createThumbnails` and by `Thumbnail` in server components:
 
-| Option                     | Default                                                                                                                               |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `allowlist`                | required. Entries are normalized, so `"a.jpg"`, `"/a.jpg"` and `"/x/../a.jpg"` are the same entry, and none can point outside `root`. |
-| `root`                     | `path.join(process.cwd(), "public")`. A relative path is resolved against `process.cwd()`.                                            |
-| `cacheControl.versioned`   | `"public, max-age=31536000, immutable"`                                                                                               |
-| `cacheControl.unversioned` | `"public, max-age=3600, stale-while-revalidate=86400"`                                                                                |
+| Option                     | Default                                                                                                                                |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `allowlist`                | required. Entries are normalized, so `"a.jpg"`, `"/a.jpg"` and `"/x/../a.jpg"` are the same entry, and none can point outside `root`.  |
+| `root`                     | `"<cwd>/public"`. A relative path is resolved against `process.cwd()`.                                                                 |
+| `cacheControl.versioned`   | `"public, max-age=31536000, immutable"`                                                                                                |
+| `cacheControl.unversioned` | `"public, max-age=3600, stale-while-revalidate=86400"`                                                                                 |
+| `cacheDir`                 | `"<cwd>/.next/cache/thumbnails"`. `false` disables the [disk cache](#disk-cache). A relative path is resolved against `process.cwd()`. |
 
-Invalid config (empty `widths`, non-integer values, quality outside 1–100, …) throws when `createThumbnails` or `createClientUrlBuilder` is called.
+`ThumbnailConfig` is both together. `createClientUrlBuilder` accepts it too, and ignores the server options.
+
+Invalid config (empty `widths`, non-integer values, quality outside 1–100, …) throws when `createThumbnail`, `createThumbnails` or `createClientUrlBuilder` is called.
 
 Widths and qualities are restricted to fixed lists. Otherwise every distinct `w`/`q` value would be a separate cache entry and a separate sharp run.
 
@@ -312,7 +264,15 @@ Widths and qualities are restricted to fixed lists. Otherwise every distinct `w`
 
 Every `200` and `304` response has a strong `ETag` made of the version and the output parameters. If a request's `If-None-Match` matches, the handler returns `304` without running sharp, so revalidation only costs a `stat` call.
 
-Thumbnails are not stored on the server. Every `200` runs sharp, so put a CDN in front.
+### Disk cache
+
+Generated thumbnails and blur placeholders are written to `cacheDir`, so they survive restarts. Each source image gets its own directory, and the file names start with its version. When a source changes, the next write for it deletes the old version's files.
+
+- There's no size limit. Thumbnails for widths you remove from the config stay until their source changes. Deleting the directory is always safe.
+- If the directory can't be written to (for example, a read-only filesystem on a serverless platform), it logs a warning once and keeps working without the cache. Set `cacheDir: false` there to skip the attempt.
+- Concurrent requests for the same thumbnail share one sharp run.
+
+The disk cache saves sharp work, not requests, so a CDN in front of the route still helps.
 
 ## Deployment
 
@@ -323,7 +283,7 @@ The handler reads images from disk with `fs`. Next.js file tracing can't see whi
 - `output: "standalone"`: `.next/standalone/public` doesn't exist, and every request returns 404.
 - Serverless platforms (e.g. Vercel): `public/` is served from the CDN, and the function bundle probably doesn't contain it either.
 
-`url()` reads the files too, so pages that call it at request time (dynamic pages) need them as well. Static pages only call it at build time.
+`Thumbnail` and `url()` read the files too, so dynamic pages that use them need the files as well. Static pages only read them at build time.
 
 Fix it with `outputFileTracingIncludes`. The `"/**"` key covers every route:
 
@@ -348,7 +308,7 @@ For standalone only, copying `public/` into `.next/standalone/` (as the Next.js 
 
 ### Next.js Image components
 
-This section is about the plain `<Image>`. For `srcset` support, use [`Thumbnail`](#responsive-images-with-thumbnail) instead.
+This section is about passing a URL from `url()` to the plain `<Image>`. For `srcset` support, use [`Thumbnail`](#thumbnail) instead.
 
 By default, `<Image>` sends its `src` through the Next.js image optimizer (`/_next/image`), which resizes and re-encodes the thumbnail a second time. Pass `unoptimized` so the browser loads the thumbnail URL directly:
 

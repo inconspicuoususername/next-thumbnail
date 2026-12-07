@@ -63,12 +63,9 @@
       }
     },
     "./image": {
-      "types": "./dist/image.d.mts",
-      "import": "./dist/image.mjs"
-    },
-    "./server-image": {
-      "types": "./dist/server-image.d.mts",
-      "import": "./dist/server-image.mjs"
+      "types": "./dist/image/client.d.mts",
+      "react-server": "./dist/image/server.mjs",
+      "default": "./dist/image/client.mjs"
     },
     "./package.json": "./package.json"
   },

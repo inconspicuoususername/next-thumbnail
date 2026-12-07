@@ -38,6 +38,7 @@ beforeAll(async () => {
   await fs.writeFile(path.join(root, "secret.txt"), "secret");
 
   thumbs = createThumbnails({
+    cacheDir: false,
     root,
     allowlist: [
       "/images/big.jpg",
@@ -154,6 +155,7 @@ describe("errors", () => {
 describe("config", () => {
   it("applies custom widths, qualities, format and cache-control", async () => {
     const { handler: custom } = createThumbnails({
+      cacheDir: false,
       root,
       allowlist: ["/images/big.jpg"],
       widths: [100, 200],

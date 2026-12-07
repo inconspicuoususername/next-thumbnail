@@ -1,10 +1,10 @@
 import fs from "node:fs/promises";
-import path from "node:path";
 import sharp from "sharp";
+import type { OutputFormat } from "../shared/config";
 import { resolveParams } from "../shared/params";
-import type { VersionStore } from "./version";
-import type { ResolvedConfig } from "./config";
-import { normalizePath } from "../shared/url";
+import { resolveSource, type ResolvedConfig } from "./config";
+import type { DiskCache } from "./disk-cache";
+import type { VersionedFile, VersionStore } from "./version";
 
 export type ThumbnailHandler = (req: Request) => Promise<Response>;
 
@@ -36,7 +36,30 @@ const isNotFound = (error: unknown): boolean =>
 export function createHandler(
   config: ResolvedConfig,
   versions: VersionStore,
+  diskCache: DiskCache,
 ): ThumbnailHandler {
+  // Concurrent requests for the same output share one sharp run.
+  const pending = new Map<string, Promise<Buffer>>();
+
+  async function render(
+    filePath: string,
+    file: VersionedFile,
+    params: { width: number; quality: number; format: OutputFormat },
+  ): Promise<Buffer> {
+    const name = `w${params.width}-q${params.quality}.${params.format}`;
+    const cached = await diskCache.read(filePath, file.version, name);
+    if (cached) return cached;
+
+    const input = file.buffer ?? (await fs.readFile(filePath));
+    const output = await sharp(input)
+      .rotate() // apply EXIF orientation
+      .resize({ width: params.width, withoutEnlargement: true })
+      .toFormat(params.format, { quality: params.quality })
+      .toBuffer();
+    void diskCache.write(filePath, file.version, name, output);
+    return output;
+  }
+
   return async (req) => {
     const { searchParams } = new URL(req.url);
     const src = searchParams.get("src");
@@ -45,22 +68,22 @@ export function createHandler(
       return textResponse("Missing src param", 400);
     }
 
-    const key = normalizePath(src);
-    if (!config.allowlist.has(key)) {
+    const source = resolveSource(config, src);
+    if (!source) {
       return textResponse("src is not in the allowlist", 403);
     }
+    const { filePath } = source;
 
     const { width, quality, format } = resolveParams(config, {
       width: parseIntParam(searchParams.get("w")),
       quality: parseIntParam(searchParams.get("q")),
       format: searchParams.get("f") ?? undefined,
     });
-    const filePath = path.join(config.root, key);
 
-    let input: Buffer;
+    let file: VersionedFile;
     let headers: Record<string, string>;
     try {
-      const file = await versions.get(filePath);
+      file = await versions.get(filePath);
       const requestedVersion = searchParams.get("v");
       const etag = `"${file.version}-w${width}-q${quality}-${format}"`;
       headers = {
@@ -76,8 +99,6 @@ export function createHandler(
       if (matchesEtag(req.headers.get("if-none-match"), etag)) {
         return new Response(null, { status: 304, headers });
       }
-
-      input = file.buffer ?? (await fs.readFile(filePath));
     } catch (error) {
       if (isNotFound(error)) {
         return textResponse("Image not found", 404);
@@ -86,18 +107,24 @@ export function createHandler(
       return textResponse("Thumbnail generation failed", 500);
     }
 
-    try {
-      const output = await sharp(input)
-        .rotate() // apply EXIF orientation
-        .resize({ width, withoutEnlargement: true })
-        .toFormat(format, { quality })
-        .toBuffer();
+    const outputKey = `${filePath}:${headers.ETag}`;
+    let output = pending.get(outputKey);
+    if (!output) {
+      output = render(filePath, file, { width, quality, format }).finally(() =>
+        pending.delete(outputKey),
+      );
+      pending.set(outputKey, output);
+    }
 
-      return new Response(new Uint8Array(output), {
+    try {
+      return new Response(new Uint8Array(await output), {
         status: 200,
         headers: { ...headers, "Content-Type": `image/${format}` },
       });
     } catch (error) {
+      if (isNotFound(error)) {
+        return textResponse("Image not found", 404);
+      }
       console.error("Thumbnail generation failed", error);
       return textResponse("Thumbnail generation failed", 500);
     }
